@@ -887,7 +887,7 @@ export class HorrorSceneEngine {
    * Staged async initialization:
    *  1) Apartment textures, geometry, candles & collectible brass keys
    *  2) 5-story stairwell textures, geometry, poolLights & colliders
-   *  3) All 5 .glb models via Promise.allSettled (zero background loads after loading screen)
+   *  3) All 6 .glb models via Promise.allSettled (zero background loads after loading screen)
    *  4) Single full-scene GPU pre-warm (all floors, armRig, flashlight, heldKnife, HeadLamp, Char)
    *     via initTexture + compileAsync + 2 rAF-separated technical renders
    *  5) Restore spawn visibility, start rAF loop under overlay, wait 5 settle frames, reveal gameplay
@@ -960,7 +960,7 @@ export class HorrorSceneEngine {
     this.stairwellCollidersByFloor = bucketStairwellColliders(buildStairwellColliders());
     this.registerDynamicProps(apartment, stairwell);
 
-    // Stage 3: Load and mount ALL 5 .glb models before GPU pre-warm
+    // Stage 3: Load and mount ALL 6 .glb models before GPU pre-warm
     this.setLoadProgress('Загрузка 3D-моделей...', 50);
     await this.yieldFrame();
     if (this.disposed) return;
@@ -968,7 +968,7 @@ export class HorrorSceneEngine {
     await this.tryLoadDefaultAssets();
     if (this.disposed) return;
 
-    // Stage 4: Single full-scene GPU pre-warm AFTER all 5 GLBs and material flags are installed
+    // Stage 4: Single full-scene GPU pre-warm AFTER all 6 GLBs and material flags are installed
     this.setLoadProgress('Прогрев графики...', 78);
     await this.yieldFrame();
     if (this.disposed) return;
@@ -1025,7 +1025,7 @@ export class HorrorSceneEngine {
       obj.visible = true;
     };
 
-    // Temporarily reveal EVERY floor, flight, interior, and all 5 GLB view-model/world objects
+    // Temporarily reveal EVERY floor, flight, interior, and all 6 GLB view-model/world objects
     forceShow(stairwell.root);
     ([1, 2, 3, 4, 5] as const).forEach((f) => forceShow(stairwell.floorGroups[f]));
     ([1, 2, 3, 4] as const).forEach((k) => forceShow(stairwell.flightGroups[k]));
@@ -1175,7 +1175,7 @@ export class HorrorSceneEngine {
     for (const url of candidates) {
       if (this.disposed) return;
       try {
-        const res = await fetch(url, { method: 'GET', cache: 'no-cache' });
+        const res = await fetch(url, { method: 'GET', cache: import.meta.env.DEV ? 'no-cache' : 'default' });
         if (!res.ok) continue;
         const buf = await res.arrayBuffer();
         if (!isGlbMagicHeader(buf)) continue;
@@ -1456,7 +1456,7 @@ export class HorrorSceneEngine {
     for (const url of candidates) {
       if (this.disposed) return;
       try {
-        const res = await fetch(url, { method: 'GET', cache: 'no-cache' });
+        const res = await fetch(url, { method: 'GET', cache: import.meta.env.DEV ? 'no-cache' : 'default' });
         if (!res.ok) continue;
         const buf = await res.arrayBuffer();
         if (!isGlbMagicHeader(buf)) continue;
@@ -1573,7 +1573,7 @@ export class HorrorSceneEngine {
     for (const url of candidates) {
       if (this.disposed) return;
       try {
-        const res = await fetch(url, { method: 'GET', cache: 'no-cache' });
+        const res = await fetch(url, { method: 'GET', cache: import.meta.env.DEV ? 'no-cache' : 'default' });
         if (!res.ok) continue;
         const buf = await res.arrayBuffer();
         if (!isGlbMagicHeader(buf)) continue;
@@ -1705,7 +1705,7 @@ export class HorrorSceneEngine {
     for (const url of candidates) {
       if (this.disposed) return;
       try {
-        const res = await fetch(url, { method: 'GET', cache: 'no-cache' });
+        const res = await fetch(url, { method: 'GET', cache: import.meta.env.DEV ? 'no-cache' : 'default' });
         if (!res.ok) continue;
         const buf = await res.arrayBuffer();
         if (!isGlbMagicHeader(buf)) continue;
@@ -1939,7 +1939,7 @@ export class HorrorSceneEngine {
     for (const url of candidates) {
       if (this.disposed) return;
       try {
-        const res = await fetch(url, { method: 'GET', cache: 'no-cache' });
+        const res = await fetch(url, { method: 'GET', cache: import.meta.env.DEV ? 'no-cache' : 'default' });
         if (!res.ok) {
           errors.push(`${url}: HTTP ${res.status}`);
           continue;
@@ -2035,7 +2035,7 @@ export class HorrorSceneEngine {
     for (const url of candidates) {
       if (this.disposed) return;
       try {
-        const res = await fetch(url, { method: 'GET', cache: 'no-cache' });
+        const res = await fetch(url, { method: 'GET', cache: import.meta.env.DEV ? 'no-cache' : 'default' });
         if (!res.ok) {
           errors.push(`${url}: HTTP ${res.status}`);
           continue;

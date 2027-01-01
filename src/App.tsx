@@ -161,6 +161,7 @@ export default function App() {
   const [hud, setHud] = useState<SceneHudSnapshot>(INITIAL_HUD);
   const [peepholeBlink, setPeepholeBlink] = useState(false);
   const [showLoadingOverlay, setShowLoadingOverlay] = useState(true);
+  const [initError, setInitError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chargerPickerOpen, setChargerPickerOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -203,18 +204,32 @@ export default function App() {
     const container = mountRef.current;
     if (!container) return;
 
-    const engine = new HorrorSceneEngine(
-      container,
-      (snapshot) => {
-        setHud(snapshot);
-      },
-      initialCalibrationRef.current,
-    );
+    let engine: HorrorSceneEngine;
+    try {
+      engine = new HorrorSceneEngine(
+        container,
+        (snapshot) => {
+          setHud(snapshot);
+        },
+        initialCalibrationRef.current,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Не удалось создать WebGL-сцену';
+      setInitError(msg);
+      return;
+    }
+
+    let cancelled = false;
     engineRef.current = engine;
     engine.setPeepholeButtonRef(peepholeBtnRef.current);
-    void engine.init();
+    engine.init().catch((err: unknown) => {
+      if (cancelled) return;
+      const msg = err instanceof Error ? err.message : 'Ошибка инициализации 3D-сцены';
+      setInitError(msg);
+    });
 
     return () => {
+      cancelled = true;
       if (peepholeFadeTimerRef.current !== null) {
         window.clearTimeout(peepholeFadeTimerRef.current);
         peepholeFadeTimerRef.current = null;
@@ -863,28 +878,48 @@ export default function App() {
         </div>
       </div>
 
-      {/* Dark loading overlay shown until all 5 GLBs load, GPU pre-warm completes, and settle frames finish */}
-      {showLoadingOverlay && (
+      {/* Dark loading overlay shown until all 6 GLBs load, GPU pre-warm completes, and settle frames finish */}
+      {(showLoadingOverlay || initError) && (
         <div
           data-testid="glb-loading-screen"
           aria-live="polite"
           className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#050507] px-6 text-[#e6e2da] transition-opacity duration-300 ${
-            hud.sceneReady ? 'pointer-events-none opacity-0' : 'opacity-100'
+            hud.sceneReady && !initError ? 'pointer-events-none opacity-0' : 'opacity-100'
           }`}
         >
-          <div className="mb-3 h-7 w-7 animate-spin rounded-full border-2 border-white/15 border-t-[#e8b96c]" />
-          <span className="text-[14px] font-medium tracking-wide text-[#dcd6ca]">
-            Загрузка
-          </span>
-          <div className="mt-3 h-1 w-48 overflow-hidden rounded-full bg-white/10">
-            <div
-              className="h-full rounded-full bg-[#e8b96c] transition-[width] duration-300 ease-out"
-              style={{ width: `${hud.loadProgress}%` }}
-            />
-          </div>
-          <span className="mt-1.5 text-[11px] tabular-nums tracking-wider text-[#9c968b]">
-            {hud.loadProgress}%
-          </span>
+          {initError ? (
+            <div className="max-w-sm rounded-xl border border-red-400/35 bg-[#1b0c0c]/90 px-5 py-4 text-center shadow-2xl">
+              <p className="text-[14px] font-semibold text-red-200">
+                Не удалось запустить 3D-сцену
+              </p>
+              <p className="mt-1.5 text-[12px] leading-relaxed text-red-100/80">
+                {initError}
+              </p>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="mt-4 rounded-lg border border-white/20 bg-white/10 px-4 py-1.5 text-[12px] font-medium text-[#e6e2da] transition hover:bg-white/20"
+              >
+                Перезагрузить
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="mb-3 h-7 w-7 animate-spin rounded-full border-2 border-white/15 border-t-[#e8b96c]" />
+              <span className="text-[14px] font-medium tracking-wide text-[#dcd6ca]">
+                Загрузка
+              </span>
+              <div className="mt-3 h-1 w-48 overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-[#e8b96c] transition-[width] duration-300 ease-out"
+                  style={{ width: `${hud.loadProgress}%` }}
+                />
+              </div>
+              <span className="mt-1.5 text-[11px] tabular-nums tracking-wider text-[#9c968b]">
+                {hud.loadProgress}%
+              </span>
+            </>
+          )}
         </div>
       )}
 
