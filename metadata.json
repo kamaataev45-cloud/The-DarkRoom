@@ -2,5 +2,5 @@
   "name": "Тёмная квартира 3D",
   "description": "Мобильная 3D-демо-сцена от первого лица на Three.js с мрачной квартирой, свечами, фонариком, загрузкой GLB и сенсорным управлением.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

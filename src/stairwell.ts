@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ColliderBox } from './scene/types';
 import { HEADLAMP_NAIL_SPEC } from './scene/headlampLogic';
+import { getWheelchairFootprint, WHEELCHAIR_SPEC } from './scene/wheelchairLogic';
 
 /**
  * Self-contained 5-story Russian / post-Soviet stairwell module.
@@ -331,6 +332,8 @@ export function buildStairwellColliders(): ColliderBox[] {
   addBox(c, 'sw_f1_ebox', 1.76, 2.60, 4.74, 4.99, FLOOR_Y[1], FLOOR_Y[1] + 2.1, 'furniture');
   addBox(c, 'sw_f1_mailboxes', -3.20, -2.86, 5.25, 6.95, FLOOR_Y[1], FLOOR_Y[1] + 1.9, 'furniture');
   addBox(c, 'sw_f1_radiator', -2.65, -1.60, 4.74, 5.02, FLOOR_Y[1], FLOOR_Y[1] + 1.0, 'furniture');
+  const wcFp = getWheelchairFootprint();
+  addBox(c, WHEELCHAIR_SPEC.id, wcFp.minX, wcFp.maxX, wcFp.minZ, wcFp.maxZ, WHEELCHAIR_SPEC.y, wcFp.maxY, 'furniture');
 
   const vMinY = LOBBY_BOTTOM_Y - 0.1;
   const vMaxY = FLOOR_Y[1] + 2.8;
@@ -3971,93 +3974,8 @@ export function buildStairwell(maxAnisotropy = 4): BuiltStairwell {
   addWall(1.35 + WALL_T * 0.5, LOBBY_BOTTOM_Y, (LOBBY_VESTIBULE_NORTH_Z + LOBBY_STAIR_NORTH_Z) * 0.5, WALL_T, 3.7, LOBBY_STAIR_NORTH_Z - LOBBY_VESTIBULE_NORTH_Z + WALL_T, 0);
   addWall(0, LOBBY_BOTTOM_Y + 2.40, LOBBY_VESTIBULE_NORTH_Z - WALL_T * 0.5, 2.7 + WALL_T * 2, 1.3, WALL_T, 2.4);
 
-  // === MASSIVE LOCKED DOUBLE STEEL ENTRANCE DOORS + INTERCOM WITH RED LED ===
-  const doorGroup = new THREE.Group();
-  doorGroup.position.set(0, LOBBY_BOTTOM_Y, LOBBY_VESTIBULE_NORTH_Z);
-
-  const fTop = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.16, 0.24), ironMat);
-  fTop.position.set(0, 2.38, 0.05);
-  doorGroup.add(fTop);
-  for (const fx of [-1.28, 1.28]) {
-    const fSide = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.46, 0.24), ironMat);
-    fSide.position.set(fx, 1.23, 0.05);
-    doorGroup.add(fSide);
-  }
-  for (const side of [-1, 1]) {
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.18, 2.34, 0.10), mainSteelMat);
-    leaf.position.set(side * 0.61, 1.17, 0.02);
-    leaf.receiveShadow = true;
-    doorGroup.add(leaf);
-    // Horizontal armor reinforcement ribs + bottom kick plate
-    for (const ry of [0.34, 1.12, 1.98]) {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.065, 0.032), ironMat);
-      rib.position.set(side * 0.61, ry, 0.08);
-      doorGroup.add(rib);
-    }
-    const kick = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.36, 0.022), ironMat);
-    kick.position.set(side * 0.61, 0.18, 0.075);
-    doorGroup.add(kick);
-    // Narrow barred security slit window near top
-    const slit = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.42), windowGlassMat);
-    slit.position.set(side * 0.61, 1.62, 0.076);
-    doorGroup.add(slit);
-    for (const bx of [-0.07, 0, 0.07]) {
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.44, 6), ironMat);
-      bar.position.set(side * 0.61 + bx, 1.62, 0.085);
-      doorGroup.add(bar);
-    }
-    // Tubular horizontal pull handle
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.56, 8), brassMat);
-    handle.rotation.z = Math.PI / 2;
-    handle.position.set(side * 0.46, 1.06, 0.14);
-    doorGroup.add(handle);
-    for (const hx of [side * 0.24, side * 0.68]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.08, 6), ironMat);
-      post.rotation.x = Math.PI / 2;
-      post.position.set(hx, 1.06, 0.10);
-      doorGroup.add(post);
-    }
-    // Welded hinges on outer edges
-    for (const hy of [0.42, 1.88]) {
-      const h = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.14, 8), ironMat);
-      h.position.set(side * 1.19, hy, 0.09);
-      doorGroup.add(h);
-    }
-  }
-  // Overhead hydraulic door closer arm on right leaf
-  const closerBody = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.075, 0.08), ironMat);
-  closerBody.position.set(0.66, 2.22, 0.10);
-  doorGroup.add(closerBody);
-  const closerArm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.024, 0.024), ironMat);
-  closerArm.position.set(0.76, 2.29, 0.14);
-  closerArm.rotation.z = 0.32;
-  doorGroup.add(closerArm);
-  // Heavy center seam astragal + deadbolt lock box
-  const seam = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.34, 0.045), ironMat);
-  seam.position.set(0, 1.17, 0.08);
-  doorGroup.add(seam);
-  const lockBox = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.16, 0.06), brassMat);
-  lockBox.position.set(0.11, 1.28, 0.11);
-  doorGroup.add(lockBox);
-
-  // 3D Soviet Intercom panel mounted on right frame jamb with glowing red LED
-  const icBody = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.32, 0.055), ironMat);
-  icBody.position.set(1.25, 1.38, 0.18);
-  doorGroup.add(icBody);
-  const icFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.14, 0.28),
-    new THREE.MeshLambertMaterial({ map: intercomTex }),
-  );
-  icFace.position.set(1.25, 1.38, 0.21);
-  doorGroup.add(icFace);
-  const redLed = new THREE.Mesh(
-    new THREE.SphereGeometry(0.009, 8, 6),
-    new THREE.MeshBasicMaterial({ color: 0xff2820 }),
-  );
-  redLed.position.set(1.28, 1.49, 0.212);
-  doorGroup.add(redLed);
-
-  activeTarget.add(doorGroup);
+  // Detailed low-poly locked double steel entrance doors & intercom are mounted via
+  // src/scene/exitDoorBuilder.ts after static batching in HorrorSceneEngine.init().
 
   // === PER-ZONE STATIC GEOMETRY BATCHING & FRUSTUM CULLING AUDIT ===
   let beforeMeshes = 0;

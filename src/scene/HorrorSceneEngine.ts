@@ -109,7 +109,14 @@ import {
   KnifeAttackState,
   stepKnifeAttack,
 } from './knifeAttack';
-import { canCollectKey, KEY_PLACEMENTS, KeyPlacementSpec, TOTAL_KEYS } from './keyLogic';
+import {
+  canCollectKey,
+  getWallNailTransform,
+  isPlayerOnKeyFloor,
+  KEY_PLACEMENTS,
+  KeyPlacementSpec,
+  TOTAL_KEYS,
+} from './keyLogic';
 import {
   canShowHeadlampPickup,
   HEADLAMP_NAIL_SPEC,
@@ -161,6 +168,8 @@ import {
   sampleStairwellCeilingY,
   sampleStairwellGroundY,
 } from '../stairwell';
+import { buildWheelchairAndBloodTrail, BuiltWheelchairScene } from './wheelchairBuilder';
+import { buildDetailedExitDoor, BuiltExitDoorScene } from './exitDoorBuilder';
 import {
   clampCeilingWithOverheadColliders,
   clampPlayerHealth,
@@ -579,6 +588,9 @@ export class HorrorSceneEngine {
   // Collectible keys state (4 keys placed in current apartment out of TOTAL_KEYS = 10)
   private keyAssets: KeyModelParts | null = null;
   private keyItems: Array<{ spec: KeyPlacementSpec; mesh: THREE.Group; collected: boolean }> = [];
+  private wheelchairScene: BuiltWheelchairScene | null = null;
+  private exitDoorScene: BuiltExitDoorScene | null = null;
+  private prefetchedRawAssets = new Map<string, Promise<ArrayBuffer | null>>();
   private keysCollected = 0;
   private keyToastId = 0;
 
@@ -887,7 +899,7 @@ export class HorrorSceneEngine {
    * Staged async initialization:
    *  1) Apartment textures, geometry, candles & collectible brass keys
    *  2) 5-story stairwell textures, geometry, poolLights & colliders
-   *  3) All 5 .glb models via Promise.allSettled (zero background loads after loading screen)
+   *  3) All 6 .glb models via Promise.allSettled (zero background loads after loading screen)
    *  4) Single full-scene GPU pre-warm (all floors, armRig, flashlight, heldKnife, HeadLamp, Char)
    *     via initTexture + compileAsync + 2 rAF-separated technical renders
    *  5) Restore spawn visibility, start rAF loop under overlay, wait 5 settle frames, reveal gameplay
@@ -897,6 +909,8 @@ export class HorrorSceneEngine {
     this.initStarted = true;
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    // Kick off background fetch for ALL 6 .glb models & 2 .mp3 SFX immediately during loading screen
+    this.prefetchAllDefaultAssets();
 
     // Stage 1: Apartment procedural textures & geometry
     this.setLoadProgress('Генерация квартиры...', 12);
@@ -919,10 +933,10 @@ export class HorrorSceneEngine {
       this.scene.add(candleLight);
     }
 
-    // === COLLECTIBLE ANTIQUE BRASS KEYS (4 placed, TOTAL_KEYS = 10) ===
+    // === COLLECTIBLE ANTIQUE BRASS KEYS (6 placed: 4 apartment + 2 stairwell, TOTAL_KEYS = 10) ===
     const keyAssets = createKeyAssetLibrary();
     this.keyAssets = keyAssets;
-    for (const spec of KEY_PLACEMENTS) {
+    const mountKey = (spec: KeyPlacementSpec, parent: THREE.Group) => {
       const keyMesh = keyAssets.createInstance();
       keyMesh.position.set(spec.x, spec.y, spec.z);
       if (spec.orientation === 'flat') {
@@ -932,13 +946,21 @@ export class HorrorSceneEngine {
         keyMesh.rotation.set(0, spec.rotationY, 0);
         // Small iron nail on the wall holding the key ring (stays on wall after pickup)
         const nail = keyAssets.createWallNail();
-        nail.position.set(spec.x + 0.016, spec.y + 0.068, spec.z);
+        const nailXf = getWallNailTransform(spec);
+        nail.position.set(nailXf.x, nailXf.y, nailXf.z);
+        nail.rotation.y = nailXf.rotationY;
         finalizeStaticMeshBounds(nail);
-        apartment.interiorGroup.add(nail);
+        parent.add(nail);
       }
       finalizeStaticMeshBounds(keyMesh);
-      apartment.interiorGroup.add(keyMesh);
+      parent.add(keyMesh);
       this.keyItems.push({ spec, mesh: keyMesh, collected: false });
+    };
+
+    for (const spec of KEY_PLACEMENTS) {
+      if (spec.location !== 'stairwell') {
+        mountKey(spec, apartment.interiorGroup);
+      }
     }
     this.entranceDoorColliderIndex = this.apartmentColliders.findIndex((c) => c.id === ENTRANCE_DOOR_SPEC.id);
 
@@ -950,6 +972,20 @@ export class HorrorSceneEngine {
     const stairwell = buildStairwell(Math.min(4, maxAniso));
     this.stairwell = stairwell;
     this.scene.add(stairwell.root);
+    // Mount stairwell hanging keys after static batching so they toggle with their floorGroup
+    for (const spec of KEY_PLACEMENTS) {
+      if (spec.location === 'stairwell' && spec.floor) {
+        mountKey(spec, stairwell.floorGroups[spec.floor]);
+      }
+    }
+    // Mount detailed abandoned wheelchair & long blood trail inside Floor 1 alcove (after static batching)
+    const wheelchairScene = buildWheelchairAndBloodTrail();
+    this.wheelchairScene = wheelchairScene;
+    stairwell.floorGroups[1].add(wheelchairScene.root);
+    // Mount detailed low-poly locked double steel exit doors & Vizit intercom on Floor 1 (after static batching)
+    const exitDoorScene = buildDetailedExitDoor();
+    this.exitDoorScene = exitDoorScene;
+    stairwell.floorGroups[1].add(exitDoorScene.root);
     // Hoist ALL stairwell pool PointLights directly into scene root (never inside stairwellRoot/floorGroups)
     for (let i = 0; i < stairwell.poolLights.length; i++) {
       const pl = stairwell.poolLights[i];
@@ -960,7 +996,7 @@ export class HorrorSceneEngine {
     this.stairwellCollidersByFloor = bucketStairwellColliders(buildStairwellColliders());
     this.registerDynamicProps(apartment, stairwell);
 
-    // Stage 3: Load and mount ALL 5 .glb models before GPU pre-warm
+    // Stage 3: Load and mount ALL 6 .glb models before GPU pre-warm
     this.setLoadProgress('Загрузка 3D-моделей...', 50);
     await this.yieldFrame();
     if (this.disposed) return;
@@ -968,7 +1004,7 @@ export class HorrorSceneEngine {
     await this.tryLoadDefaultAssets();
     if (this.disposed) return;
 
-    // Stage 4: Single full-scene GPU pre-warm AFTER all 5 GLBs and material flags are installed
+    // Stage 4: Single full-scene GPU pre-warm AFTER all 6 GLBs and material flags are installed
     this.setLoadProgress('Прогрев графики...', 78);
     await this.yieldFrame();
     if (this.disposed) return;
@@ -1025,7 +1061,7 @@ export class HorrorSceneEngine {
       obj.visible = true;
     };
 
-    // Temporarily reveal EVERY floor, flight, interior, and all 5 GLB view-model/world objects
+    // Temporarily reveal EVERY floor, flight, interior, and all 6 GLB view-model/world objects
     forceShow(stairwell.root);
     ([1, 2, 3, 4, 5] as const).forEach((f) => forceShow(stairwell.floorGroups[f]));
     ([1, 2, 3, 4] as const).forEach((k) => forceShow(stairwell.flightGroups[k]));
@@ -1067,6 +1103,8 @@ export class HorrorSceneEngine {
     }
     forceShow(this.headlampWallObject);
     forceShow(this.chargerObject);
+    forceShow(this.wheelchairScene?.root);
+    forceShow(this.exitDoorScene?.root);
 
     const savedFrustumCulled = new Map<THREE.Object3D, boolean>();
     this.scene.traverse((obj) => {
@@ -1105,6 +1143,85 @@ export class HorrorSceneEngine {
     });
   }
 
+  private fetchFirstValidBuffer(
+    candidates: readonly string[],
+    options: { cache: RequestCache; glb?: boolean; minBytes?: number; rejectHtml?: boolean },
+  ): Promise<ArrayBuffer | null> {
+    return (async () => {
+      for (const url of candidates) {
+        if (this.disposed) return null;
+        try {
+          const res = await fetch(url, { method: 'GET', cache: options.cache });
+          if (!res.ok) continue;
+          if (options.rejectHtml) {
+            const contentType = res.headers.get('content-type') || '';
+            if (contentType.includes('text/html')) continue;
+          }
+          const buf = await res.arrayBuffer();
+          if (this.disposed) return null;
+          if (options.minBytes && buf.byteLength < options.minBytes) return null;
+          if (options.glb && !isGlbMagicHeader(buf)) continue;
+          return buf;
+        } catch {
+          // Try next candidate URL
+        }
+      }
+      return null;
+    })();
+  }
+
+  private prefetchAllDefaultAssets(): void {
+    if (this.prefetchedRawAssets.size > 0) return;
+    const glbCache: RequestCache = import.meta.env.DEV ? 'no-cache' : 'default';
+    this.prefetchedRawAssets.set(
+      'flashlight.glb',
+      this.fetchFirstValidBuffer(['./flashlight.glb', '/flashlight.glb'], { cache: glbCache, glb: true }),
+    );
+    this.prefetchedRawAssets.set(
+      'arm.glb',
+      this.fetchFirstValidBuffer(['./arm.glb', '/arm.glb'], { cache: glbCache, glb: true }),
+    );
+    this.prefetchedRawAssets.set(
+      'knife.glb',
+      this.fetchFirstValidBuffer(['./knife.glb', '/knife.glb'], { cache: glbCache, glb: true }),
+    );
+    this.prefetchedRawAssets.set(
+      'HeadLamp.glb',
+      this.fetchFirstValidBuffer(['./HeadLamp.glb', '/HeadLamp.glb', './headlamp.glb', '/headlamp.glb'], { cache: glbCache, glb: true }),
+    );
+    this.prefetchedRawAssets.set(
+      'Char.glb',
+      this.fetchFirstValidBuffer(['./Char.glb', '/Char.glb'], { cache: glbCache, glb: true }),
+    );
+    this.prefetchedRawAssets.set(
+      'Glock17.glb',
+      this.fetchFirstValidBuffer(['./Glock17.glb', '/Glock17.glb', './glock17.glb', '/glock17.glb'], { cache: glbCache, glb: true }),
+    );
+    this.prefetchedRawAssets.set(
+      'Panting.mp3',
+      this.fetchFirstValidBuffer(['./sfx/Panting.mp3', '/sfx/Panting.mp3'], { cache: 'default', minBytes: 1024 }),
+    );
+    this.prefetchedRawAssets.set(
+      'Glass.mp3',
+      this.fetchFirstValidBuffer(['./sfx/Glass.mp3', '/sfx/Glass.mp3'], { cache: 'default', minBytes: 512, rejectHtml: true }),
+    );
+  }
+
+  private async getPrefetchedBuffer(
+    key: string,
+    candidates: readonly string[],
+    options: { cache: RequestCache; glb?: boolean; minBytes?: number; rejectHtml?: boolean },
+  ): Promise<ArrayBuffer | null> {
+    const existing = this.prefetchedRawAssets.get(key);
+    if (existing) {
+      this.prefetchedRawAssets.delete(key);
+      const buf = await existing;
+      if (buf) return buf;
+      if (this.disposed) return null;
+    }
+    return this.fetchFirstValidBuffer(candidates, options);
+  }
+
   private async tryLoadDefaultAssets(): Promise<void> {
     const results = await Promise.allSettled([
       this.tryLoadDefaultFlashlightGlb(),
@@ -1135,57 +1252,37 @@ export class HorrorSceneEngine {
   }
 
   private async tryLoadPantingSfx(): Promise<void> {
-    const candidates = ['./sfx/Panting.mp3', '/sfx/Panting.mp3'];
-    for (const url of candidates) {
-      if (this.disposed) return;
-      try {
-        const res = await fetch(url, { method: 'GET', cache: 'default' });
-        if (!res.ok) continue;
-        const buf = await res.arrayBuffer();
-        if (this.disposed || buf.byteLength < 1024) return;
-        this.audio.setPantingRawBuffer(buf);
-        return;
-      } catch {
-        // Try next candidate URL
-      }
-    }
+    const buf = await this.getPrefetchedBuffer(
+      'Panting.mp3',
+      ['./sfx/Panting.mp3', '/sfx/Panting.mp3'],
+      { cache: 'default', minBytes: 1024 },
+    );
+    if (this.disposed || !buf) return;
+    this.audio.setPantingRawBuffer(buf);
   }
 
   private async tryLoadGlassSfx(): Promise<void> {
-    const candidates = ['./sfx/Glass.mp3', '/sfx/Glass.mp3'];
-    for (const url of candidates) {
-      if (this.disposed) return;
-      try {
-        const res = await fetch(url, { method: 'GET', cache: 'default' });
-        if (!res.ok) continue;
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('text/html')) continue;
-        const buf = await res.arrayBuffer();
-        if (this.disposed || buf.byteLength < 512) return;
-        this.audio.setGlassShatterRawBuffer(buf);
-        return;
-      } catch {
-        // Try next candidate URL
-      }
-    }
+    const buf = await this.getPrefetchedBuffer(
+      'Glass.mp3',
+      ['./sfx/Glass.mp3', '/sfx/Glass.mp3'],
+      { cache: 'default', minBytes: 512, rejectHtml: true },
+    );
+    if (this.disposed || !buf) return;
+    this.audio.setGlassShatterRawBuffer(buf);
   }
 
   private async tryLoadDefaultPistolGlb(): Promise<void> {
-    const candidates = ['./Glock17.glb', '/Glock17.glb', './glock17.glb', '/glock17.glb'];
-    for (const url of candidates) {
+    const buf = await this.getPrefetchedBuffer(
+      'Glock17.glb',
+      ['./Glock17.glb', '/Glock17.glb', './glock17.glb', '/glock17.glb'],
+      { cache: import.meta.env.DEV ? 'no-cache' : 'default', glb: true },
+    );
+    if (this.disposed) return;
+    if (buf) {
+      const gltf = await this.parseGlbBuffer(buf);
       if (this.disposed) return;
-      try {
-        const res = await fetch(url, { method: 'GET', cache: 'no-cache' });
-        if (!res.ok) continue;
-        const buf = await res.arrayBuffer();
-        if (!isGlbMagicHeader(buf)) continue;
-        const gltf = await this.parseGlbBuffer(buf);
-        if (this.disposed) return;
-        this.installPistolModel(gltf.scene, gltf.animations ?? []);
-        return;
-      } catch {
-        // Try next candidate
-      }
+      this.installPistolModel(gltf.scene, gltf.animations ?? []);
+      return;
     }
     console.warn('[Glock17] Glock17.glb not found in public/Glock17.glb.');
   }
@@ -1452,21 +1549,17 @@ export class HorrorSceneEngine {
   }
 
   private async tryLoadDefaultChargerGlb(): Promise<void> {
-    const candidates = ['./Char.glb', '/Char.glb'];
-    for (const url of candidates) {
+    const buf = await this.getPrefetchedBuffer(
+      'Char.glb',
+      ['./Char.glb', '/Char.glb'],
+      { cache: import.meta.env.DEV ? 'no-cache' : 'default', glb: true },
+    );
+    if (this.disposed) return;
+    if (buf) {
+      const gltf = await this.parseGlbBuffer(buf);
       if (this.disposed) return;
-      try {
-        const res = await fetch(url, { method: 'GET', cache: 'no-cache' });
-        if (!res.ok) continue;
-        const buf = await res.arrayBuffer();
-        if (!isGlbMagicHeader(buf)) continue;
-        const gltf = await this.parseGlbBuffer(buf);
-        if (this.disposed) return;
-        this.installChargerModel(gltf.scene);
-        return;
-      } catch {
-        // Try next candidate
-      }
+      this.installChargerModel(gltf.scene);
+      return;
     }
     console.warn('[Charger] Char.glb not found in public/Char.glb.');
   }
@@ -1569,21 +1662,17 @@ export class HorrorSceneEngine {
   }
 
   private async tryLoadDefaultHeadlampGlb(): Promise<void> {
-    const candidates = ['./HeadLamp.glb', '/HeadLamp.glb', './headlamp.glb', '/headlamp.glb'];
-    for (const url of candidates) {
+    const buf = await this.getPrefetchedBuffer(
+      'HeadLamp.glb',
+      ['./HeadLamp.glb', '/HeadLamp.glb', './headlamp.glb', '/headlamp.glb'],
+      { cache: import.meta.env.DEV ? 'no-cache' : 'default', glb: true },
+    );
+    if (this.disposed) return;
+    if (buf) {
+      const gltf = await this.parseGlbBuffer(buf);
       if (this.disposed) return;
-      try {
-        const res = await fetch(url, { method: 'GET', cache: 'no-cache' });
-        if (!res.ok) continue;
-        const buf = await res.arrayBuffer();
-        if (!isGlbMagicHeader(buf)) continue;
-        const gltf = await this.parseGlbBuffer(buf);
-        if (this.disposed) return;
-        this.installHeadlampModel(gltf.scene);
-        return;
-      } catch {
-        // Try next candidate
-      }
+      this.installHeadlampModel(gltf.scene);
+      return;
     }
     console.warn('[HeadLamp] HeadLamp.glb not found yet (upload to public/HeadLamp.glb to mount on Floor 5 nail).');
   }
@@ -1701,21 +1790,17 @@ export class HorrorSceneEngine {
   }
 
   private async tryLoadDefaultKnifeGlb(): Promise<void> {
-    const candidates = ['./knife.glb', '/knife.glb'];
-    for (const url of candidates) {
+    const buf = await this.getPrefetchedBuffer(
+      'knife.glb',
+      ['./knife.glb', '/knife.glb'],
+      { cache: import.meta.env.DEV ? 'no-cache' : 'default', glb: true },
+    );
+    if (this.disposed) return;
+    if (buf) {
+      const gltf = await this.parseGlbBuffer(buf);
       if (this.disposed) return;
-      try {
-        const res = await fetch(url, { method: 'GET', cache: 'no-cache' });
-        if (!res.ok) continue;
-        const buf = await res.arrayBuffer();
-        if (!isGlbMagicHeader(buf)) continue;
-        const gltf = await this.parseGlbBuffer(buf);
-        if (this.disposed) return;
-        this.installKnifeModel(gltf.scene);
-        return;
-      } catch {
-        // Try next candidate
-      }
+      this.installKnifeModel(gltf.scene);
+      return;
     }
     console.warn('[Knife] Could not load knife.glb from public path.');
   }
@@ -1934,22 +2019,15 @@ export class HorrorSceneEngine {
   }
 
   private async tryLoadDefaultArmGlb(): Promise<void> {
-    const candidates = ['./arm.glb', '/arm.glb'];
     const errors: string[] = [];
-    for (const url of candidates) {
+    try {
+      const buf = await this.getPrefetchedBuffer(
+        'arm.glb',
+        ['./arm.glb', '/arm.glb'],
+        { cache: import.meta.env.DEV ? 'no-cache' : 'default', glb: true },
+      );
       if (this.disposed) return;
-      try {
-        const res = await fetch(url, { method: 'GET', cache: 'no-cache' });
-        if (!res.ok) {
-          errors.push(`${url}: HTTP ${res.status}`);
-          continue;
-        }
-        const buf = await res.arrayBuffer();
-        if (!isGlbMagicHeader(buf)) {
-          errors.push(`${url}: неверный формат GLB (${buf.byteLength} байт)`);
-          continue;
-        }
-
+      if (buf) {
         const extractedSkin = extractGlbBaseColorImage(buf);
         const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
         const [gltf, skinCanvasTex] = await Promise.all([
@@ -1966,10 +2044,10 @@ export class HorrorSceneEngine {
         }
         this.installArmRig(gltf.scene, skinCanvasTex);
         return;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        errors.push(`${url}: ${msg}`);
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      errors.push(msg);
     }
 
     if (this.disposed) return;
@@ -2030,30 +2108,23 @@ export class HorrorSceneEngine {
   }
 
   private async tryLoadDefaultFlashlightGlb(): Promise<void> {
-    const candidates = ['./flashlight.glb', '/flashlight.glb'];
     const errors: string[] = [];
-    for (const url of candidates) {
+    try {
+      const buf = await this.getPrefetchedBuffer(
+        'flashlight.glb',
+        ['./flashlight.glb', '/flashlight.glb'],
+        { cache: import.meta.env.DEV ? 'no-cache' : 'default', glb: true },
+      );
       if (this.disposed) return;
-      try {
-        const res = await fetch(url, { method: 'GET', cache: 'no-cache' });
-        if (!res.ok) {
-          errors.push(`${url}: HTTP ${res.status}`);
-          continue;
-        }
-        const buf = await res.arrayBuffer();
-        if (!isGlbMagicHeader(buf)) {
-          errors.push(`${url}: неверный формат GLB (${buf.byteLength} байт)`);
-          continue;
-        }
-
+      if (buf) {
         const gltf = await this.parseGlbBuffer(buf);
         if (this.disposed) return;
         this.installCustomGlbModel(gltf.scene, 'glb-public', 'flashlight.glb');
         return;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        errors.push(`${url}: ${msg}`);
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      errors.push(msg);
     }
 
     if (this.disposed) return;
@@ -4036,22 +4107,34 @@ export class HorrorSceneEngine {
 
     this.stairwell.update(t);
 
-    // 8. Check strict proximity + line-of-sight key collection (apartment level only)
+    // 8. Check strict proximity + line-of-sight key collection (gated by each key's floor)
     const onApartmentFloor = Math.abs(this.playerY) < 1.0;
     let collectedAnyKey = false;
-    if (onApartmentFloor) {
-      for (let i = 0; i < this.keyItems.length; i++) {
-        const item = this.keyItems[i];
-        if (item.collected) continue;
-        if (canCollectKey(this.playerX, this.playerZ, item.spec, this.apartmentColliders)) {
-          item.collected = true;
-          item.mesh.visible = false;
-          this.keysCollected += 1;
-          this.keyToastId += 1;
-          collectedAnyKey = true;
-          this.audio.unlockAndStartAmbience();
-          this.audio.playKeyPickup();
-        }
+    for (let i = 0; i < this.keyItems.length; i++) {
+      const item = this.keyItems[i];
+      if (item.collected) continue;
+      if (!isPlayerOnKeyFloor(this.playerY, item.spec)) continue;
+      const isStairwellKey = item.spec.location === 'stairwell' && item.spec.floor !== undefined;
+      const keyColliders = isStairwellKey
+        ? this.stairwellCollidersByFloor[item.spec.floor!]
+        : this.apartmentColliders;
+      if (
+        canCollectKey(
+          this.playerX,
+          this.playerZ,
+          item.spec,
+          keyColliders,
+          undefined,
+          isStairwellKey ? [] : undefined,
+        )
+      ) {
+        item.collected = true;
+        item.mesh.visible = false;
+        this.keysCollected += 1;
+        this.keyToastId += 1;
+        collectedAnyKey = true;
+        this.audio.unlockAndStartAmbience();
+        this.audio.playKeyPickup();
       }
     }
 
@@ -4466,6 +4549,17 @@ export class HorrorSceneEngine {
       this.keyAssets.dispose();
       this.keyAssets = null;
     }
+    if (this.wheelchairScene) {
+      this.wheelchairScene.root.parent?.remove(this.wheelchairScene.root);
+      this.wheelchairScene.dispose();
+      this.wheelchairScene = null;
+    }
+    if (this.exitDoorScene) {
+      this.exitDoorScene.root.parent?.remove(this.exitDoorScene.root);
+      this.exitDoorScene.dispose();
+      this.exitDoorScene = null;
+    }
+    this.prefetchedRawAssets.clear();
     if (this.headlampWallObject) {
       this.disposeObjectTree(this.headlampWallObject);
       this.headlampWallObject = null;
