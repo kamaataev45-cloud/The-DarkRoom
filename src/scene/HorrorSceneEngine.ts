@@ -109,7 +109,14 @@ import {
   KnifeAttackState,
   stepKnifeAttack,
 } from './knifeAttack';
-import { canCollectKey, KEY_PLACEMENTS, KeyPlacementSpec, TOTAL_KEYS } from './keyLogic';
+import {
+  canCollectKey,
+  getWallNailTransform,
+  isPlayerOnKeyFloor,
+  KEY_PLACEMENTS,
+  KeyPlacementSpec,
+  TOTAL_KEYS,
+} from './keyLogic';
 import {
   canShowHeadlampPickup,
   HEADLAMP_NAIL_SPEC,
@@ -919,10 +926,10 @@ export class HorrorSceneEngine {
       this.scene.add(candleLight);
     }
 
-    // === COLLECTIBLE ANTIQUE BRASS KEYS (4 placed, TOTAL_KEYS = 10) ===
+    // === COLLECTIBLE ANTIQUE BRASS KEYS (6 placed: 4 apartment + 2 stairwell, TOTAL_KEYS = 10) ===
     const keyAssets = createKeyAssetLibrary();
     this.keyAssets = keyAssets;
-    for (const spec of KEY_PLACEMENTS) {
+    const mountKey = (spec: KeyPlacementSpec, parent: THREE.Group) => {
       const keyMesh = keyAssets.createInstance();
       keyMesh.position.set(spec.x, spec.y, spec.z);
       if (spec.orientation === 'flat') {
@@ -932,13 +939,21 @@ export class HorrorSceneEngine {
         keyMesh.rotation.set(0, spec.rotationY, 0);
         // Small iron nail on the wall holding the key ring (stays on wall after pickup)
         const nail = keyAssets.createWallNail();
-        nail.position.set(spec.x + 0.016, spec.y + 0.068, spec.z);
+        const nailXf = getWallNailTransform(spec);
+        nail.position.set(nailXf.x, nailXf.y, nailXf.z);
+        nail.rotation.y = nailXf.rotationY;
         finalizeStaticMeshBounds(nail);
-        apartment.interiorGroup.add(nail);
+        parent.add(nail);
       }
       finalizeStaticMeshBounds(keyMesh);
-      apartment.interiorGroup.add(keyMesh);
+      parent.add(keyMesh);
       this.keyItems.push({ spec, mesh: keyMesh, collected: false });
+    };
+
+    for (const spec of KEY_PLACEMENTS) {
+      if (spec.location !== 'stairwell') {
+        mountKey(spec, apartment.interiorGroup);
+      }
     }
     this.entranceDoorColliderIndex = this.apartmentColliders.findIndex((c) => c.id === ENTRANCE_DOOR_SPEC.id);
 
@@ -950,6 +965,12 @@ export class HorrorSceneEngine {
     const stairwell = buildStairwell(Math.min(4, maxAniso));
     this.stairwell = stairwell;
     this.scene.add(stairwell.root);
+    // Mount stairwell hanging keys after static batching so they toggle with their floorGroup
+    for (const spec of KEY_PLACEMENTS) {
+      if (spec.location === 'stairwell' && spec.floor) {
+        mountKey(spec, stairwell.floorGroups[spec.floor]);
+      }
+    }
     // Hoist ALL stairwell pool PointLights directly into scene root (never inside stairwellRoot/floorGroups)
     for (let i = 0; i < stairwell.poolLights.length; i++) {
       const pl = stairwell.poolLights[i];
@@ -4036,22 +4057,34 @@ export class HorrorSceneEngine {
 
     this.stairwell.update(t);
 
-    // 8. Check strict proximity + line-of-sight key collection (apartment level only)
+    // 8. Check strict proximity + line-of-sight key collection (gated by each key's floor)
     const onApartmentFloor = Math.abs(this.playerY) < 1.0;
     let collectedAnyKey = false;
-    if (onApartmentFloor) {
-      for (let i = 0; i < this.keyItems.length; i++) {
-        const item = this.keyItems[i];
-        if (item.collected) continue;
-        if (canCollectKey(this.playerX, this.playerZ, item.spec, this.apartmentColliders)) {
-          item.collected = true;
-          item.mesh.visible = false;
-          this.keysCollected += 1;
-          this.keyToastId += 1;
-          collectedAnyKey = true;
-          this.audio.unlockAndStartAmbience();
-          this.audio.playKeyPickup();
-        }
+    for (let i = 0; i < this.keyItems.length; i++) {
+      const item = this.keyItems[i];
+      if (item.collected) continue;
+      if (!isPlayerOnKeyFloor(this.playerY, item.spec)) continue;
+      const isStairwellKey = item.spec.location === 'stairwell' && item.spec.floor !== undefined;
+      const keyColliders = isStairwellKey
+        ? this.stairwellCollidersByFloor[item.spec.floor!]
+        : this.apartmentColliders;
+      if (
+        canCollectKey(
+          this.playerX,
+          this.playerZ,
+          item.spec,
+          keyColliders,
+          undefined,
+          isStairwellKey ? [] : undefined,
+        )
+      ) {
+        item.collected = true;
+        item.mesh.visible = false;
+        this.keysCollected += 1;
+        this.keyToastId += 1;
+        collectedAnyKey = true;
+        this.audio.unlockAndStartAmbience();
+        this.audio.playKeyPickup();
       }
     }
 
