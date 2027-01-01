@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ColliderBox } from './scene/types';
 import { HEADLAMP_NAIL_SPEC } from './scene/headlampLogic';
+import { getWheelchairFootprint, WHEELCHAIR_SPEC } from './scene/wheelchairLogic';
 
 /**
  * Self-contained 5-story Russian / post-Soviet stairwell module.
@@ -331,6 +332,8 @@ export function buildStairwellColliders(): ColliderBox[] {
   addBox(c, 'sw_f1_ebox', 1.76, 2.60, 4.74, 4.99, FLOOR_Y[1], FLOOR_Y[1] + 2.1, 'furniture');
   addBox(c, 'sw_f1_mailboxes', -3.20, -2.86, 5.25, 6.95, FLOOR_Y[1], FLOOR_Y[1] + 1.9, 'furniture');
   addBox(c, 'sw_f1_radiator', -2.65, -1.60, 4.74, 5.02, FLOOR_Y[1], FLOOR_Y[1] + 1.0, 'furniture');
+  const wcFp = getWheelchairFootprint();
+  addBox(c, WHEELCHAIR_SPEC.id, wcFp.minX, wcFp.maxX, wcFp.minZ, wcFp.maxZ, WHEELCHAIR_SPEC.y, wcFp.maxY, 'furniture');
 
   const vMinY = LOBBY_BOTTOM_Y - 0.1;
   const vMaxY = FLOOR_Y[1] + 2.8;

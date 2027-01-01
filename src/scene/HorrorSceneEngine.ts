@@ -168,6 +168,7 @@ import {
   sampleStairwellCeilingY,
   sampleStairwellGroundY,
 } from '../stairwell';
+import { buildWheelchairAndBloodTrail, BuiltWheelchairScene } from './wheelchairBuilder';
 import {
   clampCeilingWithOverheadColliders,
   clampPlayerHealth,
@@ -586,6 +587,7 @@ export class HorrorSceneEngine {
   // Collectible keys state (4 keys placed in current apartment out of TOTAL_KEYS = 10)
   private keyAssets: KeyModelParts | null = null;
   private keyItems: Array<{ spec: KeyPlacementSpec; mesh: THREE.Group; collected: boolean }> = [];
+  private wheelchairScene: BuiltWheelchairScene | null = null;
   private keysCollected = 0;
   private keyToastId = 0;
 
@@ -971,6 +973,10 @@ export class HorrorSceneEngine {
         mountKey(spec, stairwell.floorGroups[spec.floor]);
       }
     }
+    // Mount detailed abandoned wheelchair & long blood trail inside Floor 1 alcove (after static batching)
+    const wheelchairScene = buildWheelchairAndBloodTrail();
+    this.wheelchairScene = wheelchairScene;
+    stairwell.floorGroups[1].add(wheelchairScene.root);
     // Hoist ALL stairwell pool PointLights directly into scene root (never inside stairwellRoot/floorGroups)
     for (let i = 0; i < stairwell.poolLights.length; i++) {
       const pl = stairwell.poolLights[i];
@@ -4498,6 +4504,11 @@ export class HorrorSceneEngine {
     if (this.keyAssets) {
       this.keyAssets.dispose();
       this.keyAssets = null;
+    }
+    if (this.wheelchairScene) {
+      this.wheelchairScene.root.parent?.remove(this.wheelchairScene.root);
+      this.wheelchairScene.dispose();
+      this.wheelchairScene = null;
     }
     if (this.headlampWallObject) {
       this.disposeObjectTree(this.headlampWallObject);
